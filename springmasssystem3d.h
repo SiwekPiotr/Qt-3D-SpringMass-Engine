@@ -3,7 +3,6 @@
 
 #include <QVector3D>
 #include <vector>
-#include <cmath>
 
 struct PointMass3D {
     QVector3D position;
@@ -36,8 +35,6 @@ public:
 
     std::vector<PointMass3D>& getPoints() { return points; }
     std::vector<Spring3D>& getSprings() { return springs; }
-    const std::vector<PointMass3D>& getPoints() const { return points; }
-    const std::vector<Spring3D>& getSprings() const { return springs; }
 
 private:
     void applyForces();

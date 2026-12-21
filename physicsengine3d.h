@@ -2,17 +2,36 @@
 #define PHYSICSENGINE3D_H
 
 #include <QOpenGLWidget>
-#include <QOpenGLFunctions>
+#include <QOpenGLFunctions_3_3_Core>
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QQuaternion>
 #include "springmasssystem3d.h"
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
+#include <QOpenGLBuffer>
+#include <QVector4D>
 
-class PhysicsEngine3D : public QOpenGLWidget, protected QOpenGLFunctions
+class PhysicsEngine3D : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core
 {
     Q_OBJECT
 
 public:
+    struct Vertex {
+        QVector3D position;
+        QVector3D normal;
+    };
+
+    struct LineVertex {
+        QVector3D position;
+        QVector4D color;
+    };
+
+    struct InstanceData {
+        QVector3D position;
+        QVector4D color;
+    };
+
     explicit PhysicsEngine3D(QWidget *parent = nullptr);
     ~PhysicsEngine3D();
 
@@ -23,10 +42,6 @@ public:
     void createCloth(int widthPoints, int heightPoints, float spacing);
 
     void setSimulationMode(bool isCloth) { clothMode = isCloth; }
-    bool getSimulationMode() const { return clothMode; }
-
-    GLuint sphereList = 0;
-    GLuint groundList = 0;
 
 public slots:
     void setSpringStiffness(float stiffness);
@@ -47,10 +62,13 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
-    void drawPoint(const PointMass3D& point);
-    void drawSpring(const Spring3D& spring);
-    void drawGround();
-    void drawSolidSphere(float radius, int slices, int stacks);
+    void setupShaders();
+    void setupSphereBuffers();
+    void setupGroundBuffers();
+    void setupSpringBuffers();
+    void generateSphereGeometry(float radius, int slices, int stacks, std::vector<Vertex>& vertices, std::vector<GLuint>& indices);
+    void generateGroundGeometry(std::vector<Vertex>& vertices, std::vector<LineVertex>& gridVertices);
+
     int findPointNearMouse(const QPoint& mousePos, float maxDistance = 20.0f);
     void handleCollisions();
     QVector3D screenToWorld(const QPoint& screenPos);
@@ -84,6 +102,27 @@ private:
     bool clothMode = false;
 
     void createClothSprings(int widthPoints, int heightPoints, float spacing);
+
+    std::vector<LineVertex> lineVertices;
+    std::vector<InstanceData> instanceData;
+    QOpenGLShaderProgram *shaderProgram = nullptr;
+
+    QOpenGLVertexArrayObject sphereVAO;
+    QOpenGLBuffer sphereVBO{QOpenGLBuffer::VertexBuffer};
+    QOpenGLBuffer sphereEBO{QOpenGLBuffer::IndexBuffer};
+    QOpenGLBuffer sphereInstanceVBO{QOpenGLBuffer::VertexBuffer};
+    int sphereIndexCount = 0;
+
+    QOpenGLVertexArrayObject groundVAO;
+    QOpenGLBuffer groundVBO{QOpenGLBuffer::VertexBuffer};
+    int groundVertexCount = 0;
+
+    QOpenGLVertexArrayObject groundGridVAO;
+    QOpenGLBuffer groundGridVBO{QOpenGLBuffer::VertexBuffer};
+    int groundGridVertexCount = 0;
+
+    QOpenGLVertexArrayObject springsVAO;
+    QOpenGLBuffer springsVBO{QOpenGLBuffer::VertexBuffer};
 };
 
 #endif

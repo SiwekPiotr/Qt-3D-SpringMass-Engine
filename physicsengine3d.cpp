@@ -24,15 +24,21 @@ PhysicsEngine3D::PhysicsEngine3D(QWidget *parent) : QOpenGLWidget(parent),
 PhysicsEngine3D::~PhysicsEngine3D(){
     makeCurrent();
 
-    if(sphereList != 0){
-        glDeleteLists(sphereList, 1);
-        sphereList = 0;
-    }
+    sphereVAO.destroy();
+    sphereVBO.destroy();
+    sphereEBO.destroy();
+    sphereInstanceVBO.destroy();
 
-    if(groundList != 0){
-        glDeleteLists(groundList, 1);
-        groundList = 0;
-    }
+    groundVAO.destroy();
+    groundVBO.destroy();
+
+    groundGridVAO.destroy();
+    groundGridVBO.destroy();
+
+    springsVAO.destroy();
+    springsVBO.destroy();
+
+    delete shaderProgram;
 
     doneCurrent();
 }
@@ -42,15 +48,10 @@ void PhysicsEngine3D::initializeGL(){
     glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
     glEnable(GL_DEPTH_TEST);
 
-    sphereList = glGenLists(1);
-    glNewList(sphereList, GL_COMPILE);
-    drawSolidSphere(0.06f, 16, 16);
-    glEndList();
-
-    groundList = glGenLists(1);
-    glNewList(groundList, GL_COMPILE);
-    drawGround();
-    glEndList();
+    setupShaders();
+    setupSphereBuffers();
+    setupGroundBuffers();
+    setupSpringBuffers();
 }
 
 void PhysicsEngine3D::resizeGL(int w, int h){
@@ -66,128 +67,272 @@ void PhysicsEngine3D::paintGL(){
     QVector3D cameraPos = cameraRotation.rotatedVector(QVector3D(0, 0, cameraDistance));
     view.lookAt(cameraPos, cameraTarget, cameraUp);
 
-    glMatrixMode(GL_PROJECTION);
-    glLoadMatrixf(projection.constData());
+    shaderProgram->bind();
+    shaderProgram->setUniformValue("projection", projection);
+    shaderProgram->setUniformValue("view", view);
+    shaderProgram->setUniformValue("lightPos", QVector3D(5.0f, 5.0f, 5.0f));
+    shaderProgram->setUniformValue("lightAmbient", QVector3D(0.5f, 0.5f, 0.5f));
+    shaderProgram->setUniformValue("lightDiffuse", QVector3D(0.8f, 0.8f, 0.8f));
 
-    glMatrixMode(GL_MODELVIEW);
-    glLoadMatrixf(view.constData());
+    shaderProgram->setUniformValue("useLighting", true);
+    shaderProgram->setUniformValue("useVertexColor", false);
+    shaderProgram->setUniformValue("useInstancing", false);
+    shaderProgram->setUniformValue("objectColor", QVector4D(0.3f, 0.6f, 0.3f, 1.0f));
 
-    glEnable(GL_LIGHTING);
-    glEnable(GL_LIGHT0);
-    glEnable(GL_COLOR_MATERIAL);
+    groundVAO.bind();
+    glDrawArrays(GL_TRIANGLES, 0, groundVertexCount);
+    groundVAO.release();
 
-    GLfloat lightPos[] = {5.0f, 5.0f, 5.0f, 1.0f};
-    GLfloat lightAmbient[] = {0.3f, 0.3f, 0.3f, 1.0f};
-    GLfloat lightDiffuse[] = {0.8f, 0.8f, 0.8f, 1.0f};
+    shaderProgram->setUniformValue("useLighting", false);
+    shaderProgram->setUniformValue("useVertexColor", true);
+    shaderProgram->setUniformValue("useInstancing", false);
 
-    glLightfv(GL_LIGHT0, GL_POSITION, lightPos);
-    glLightfv(GL_LIGHT0, GL_AMBIENT,  lightAmbient);
-    glLightfv(GL_LIGHT0, GL_DIFFUSE,  lightDiffuse);
-
-    glCallList(groundList);
+    groundGridVAO.bind();
+    glLineWidth(1.0f);
+    glDrawArrays(GL_LINES, 0, groundGridVertexCount);
+    groundGridVAO.release();
 
     const auto& springs = system.getSprings();
+    const auto& points = system.getPoints();
+
+    lineVertices.clear();
+    lineVertices.reserve(springs.size() * 2);
+
     for(const auto& spring : springs){
-        drawSpring(spring);
-    }
+        if(spring.pointA < points.size() && spring.pointB < points.size()){
+            const QVector3D& posA = points[spring.pointA].position;
+            const QVector3D& posB = points[spring.pointB].position;
 
-    const auto& points = system.getPoints();
-    for(int i = 0; i < points.size(); ++i){
-        drawPoint(points[i]);
-    }
+            float currentLength = posA.distanceToPoint(posB);
+            float stretch = currentLength / spring.restLength;
 
-    glDisable(GL_LIGHTING);
-}
+            QVector4D col;
+            if(stretch > 1.0f){
+                float t = std::min(1.0f, (stretch - 1.0f) * 3.0f);
+                col = QVector4D(1.0f, 1.0f - t, 0.0f, 1.0f);
+            } else{
+                float t = std::min(1.0f, (1.0f - stretch) * 3.0f);
+                col = QVector4D(0.0f, t, 1.0f, 1.0f);
+            }
 
-void PhysicsEngine3D::drawPoint(const PointMass3D& point){
-    glPushMatrix();
-    glTranslatef(point.position.x(), point.position.y(), point.position.z());
-
-    if(selectedPoint != -1 && &point == &system.getPoints()[selectedPoint]){
-        glColor3f(1.0f, 1.0f, 0.0f);
-    } else if(point.position.y() <= groundLevel + 0.1f){
-        glColor3f(1.0f, 0.5f, 0.0f);
-    } else if(point.fixed){
-        glColor3f(1.0f, 0.0f, 0.0f);
-    } else{
-        glColor3f(0.2f, 0.6f, 1.0f);
-    }
-
-    glCallList(sphereList);
-
-    glPopMatrix();
-}
-
-void PhysicsEngine3D::drawSolidSphere(float radius, int slices, int stacks){
-    for(int i = 0; i < stacks; ++i){
-        float phi1 = M_PI * float(i) / float(stacks);
-        float phi2 = M_PI * float(i + 1) / float(stacks);
-
-        glBegin(GL_TRIANGLE_STRIP);
-        for(int j = 0; j <= slices; ++j){
-            float theta = 2.0f * M_PI * float(j) / float(slices);
-
-            auto vertex = [radius](float phi, float theta){
-                float x = radius * sin(phi) * cos(theta);
-                float y = radius * cos(phi);
-                float z = radius * sin(phi) * sin(theta);
-                glNormal3f(x/radius, y/radius, z/radius);
-                glVertex3f(x, y, z);
-            };
-
-            vertex(phi1, theta);
-            vertex(phi2, theta);
+            lineVertices.push_back({posA, col});
+            lineVertices.push_back({posB, col});
         }
-        glEnd();
     }
-}
 
-void PhysicsEngine3D::drawSpring(const Spring3D& spring){
-    const auto& points = system.getPoints();
-    if(spring.pointA < points.size() && spring.pointB < points.size()){
-        const QVector3D& posA = points[spring.pointA].position;
-        const QVector3D& posB = points[spring.pointB].position;
+    if(!lineVertices.empty()){
+        springsVAO.bind();
+        springsVBO.bind();
+        springsVBO.allocate(lineVertices.data(), static_cast<int>(lineVertices.size() * sizeof(LineVertex)));
 
-        float currentLength = posA.distanceToPoint(posB);
-
-        float stretch = currentLength / spring.restLength;
-
-        if(stretch > 1.0f){
-            float t = std::min(1.0f, (stretch - 1.0f) * 3.0f);
-            glColor3f(1.0f, 1.0f - t, 0.0f);
-        } else{
-            float t = std::min(1.0f, (1.0f - stretch) * 3.0f);
-            glColor3f(0.0f, t, 1.0f);
-        }
+        shaderProgram->setUniformValue("useLighting", false);
+        shaderProgram->setUniformValue("useVertexColor", true);
+        shaderProgram->setUniformValue("useInstancing", false);
 
         glLineWidth(2.0f);
-        glBegin(GL_LINES);
-        glVertex3f(posA.x(), posA.y(), posA.z());
-        glVertex3f(posB.x(), posB.y(), posB.z());
-        glEnd();
+        glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lineVertices.size()));
+        springsVAO.release();
+    }
+
+    instanceData.clear();
+    instanceData.reserve(points.size());
+
+    for(int i = 0; i < points.size(); ++i){
+        const auto& point = points[i];
+        QVector4D col;
+
+        if(i == selectedPoint){
+            col = QVector4D(1.0f, 1.0f, 0.0f, 1.0f);
+        } else if(point.position.y() <= groundLevel + 0.1f){
+            col = QVector4D(1.0f, 0.5f, 0.0f, 1.0f);
+        } else if(point.fixed){
+            col = QVector4D(1.0f, 0.0f, 0.0f, 1.0f);
+        } else{
+            col = QVector4D(0.2f, 0.6f, 1.0f, 1.0f);
+        }
+
+        instanceData.push_back({point.position, col});
+    }
+
+    if(!instanceData.empty()){
+        sphereVAO.bind();
+        sphereInstanceVBO.bind();
+        sphereInstanceVBO.allocate(instanceData.data(), static_cast<int>(instanceData.size() * sizeof(InstanceData)));
+
+        shaderProgram->setUniformValue("useLighting", true);
+        shaderProgram->setUniformValue("useVertexColor", true);
+        shaderProgram->setUniformValue("useInstancing", true);
+
+        glDrawElementsInstanced(GL_TRIANGLES, sphereIndexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instanceData.size()));
+        sphereVAO.release();
+    }
+
+    shaderProgram->release();
+}
+
+void PhysicsEngine3D::setupShaders(){
+    shaderProgram = new QOpenGLShaderProgram(this);
+    if(!shaderProgram->addShaderFromSourceFile(QOpenGLShader::Vertex, ":/vertex.vert")){
+        qWarning() << "Vertex shader compilation failed:" << shaderProgram->log();
+    }
+    if(!shaderProgram->addShaderFromSourceFile(QOpenGLShader::Fragment, ":/fragment.frag")){
+        qWarning() << "Fragment shader compilation failed:" << shaderProgram->log();
+    }
+    if(!shaderProgram->link()){
+        qWarning() << "Shader program link failed:" << shaderProgram->log();
     }
 }
 
-void PhysicsEngine3D::drawGround(){
-    glColor3f(0.3f, 0.6f, 0.3f);
-    glBegin(GL_QUADS);
-    glNormal3f(0.0f, 1.0f, 0.0f);
-    float size = 25.0f;
-    glVertex3f(-size, groundLevel, -size);
-    glVertex3f( size, groundLevel, -size);
-    glVertex3f( size, groundLevel,  size);
-    glVertex3f(-size, groundLevel,  size);
-    glEnd();
+void PhysicsEngine3D::setupSphereBuffers(){
+    std::vector<Vertex> sphereVertices;
+    std::vector<GLuint> sphereIndices;
+    generateSphereGeometry(0.06f, 16, 16, sphereVertices, sphereIndices);
+    sphereIndexCount = static_cast<int>(sphereIndices.size());
 
-    glColor3f(0.5f, 0.8f, 0.5f);
-    glBegin(GL_LINES);
-    for(int i = -size; i <= size; i++){
-        glVertex3f(i, groundLevel + 0.01f, -size);
-        glVertex3f(i, groundLevel + 0.01f, size);
-        glVertex3f(-size, groundLevel + 0.01f, i);
-        glVertex3f(size, groundLevel + 0.01f, i);
+    sphereVAO.create();
+    sphereVAO.bind();
+
+    sphereVBO.create();
+    sphereVBO.bind();
+    sphereVBO.allocate(sphereVertices.data(), static_cast<int>(sphereVertices.size() * sizeof(Vertex)));
+
+    shaderProgram->enableAttributeArray(0);
+    shaderProgram->setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, position), 3, sizeof(Vertex));
+
+    shaderProgram->enableAttributeArray(1);
+    shaderProgram->setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, normal), 3, sizeof(Vertex));
+
+    sphereEBO.create();
+    sphereEBO.bind();
+    sphereEBO.allocate(sphereIndices.data(), static_cast<int>(sphereIndices.size() * sizeof(GLuint)));
+
+    sphereInstanceVBO.create();
+    sphereInstanceVBO.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+    sphereInstanceVBO.bind();
+
+    shaderProgram->enableAttributeArray(3);
+    glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), reinterpret_cast<void*>(offsetof(InstanceData, position)));
+    glVertexAttribDivisor(3, 1);
+
+    shaderProgram->enableAttributeArray(4);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData), reinterpret_cast<void*>(offsetof(InstanceData, color)));
+    glVertexAttribDivisor(4, 1);
+
+    sphereVAO.release();
+}
+
+void PhysicsEngine3D::generateSphereGeometry(float radius, int slices, int stacks, std::vector<Vertex>& vertices, std::vector<GLuint>& indices){
+    for(int i = 0; i <= stacks; ++i){
+        float phi = M_PI * float(i) / float(stacks);
+        float sinPhi = std::sin(phi);
+        float cosPhi = std::cos(phi);
+
+        for(int j = 0; j <= slices; ++j){
+            float theta = 2.0f * M_PI * float(j) / float(slices);
+            float sinTheta = std::sin(theta);
+            float cosTheta = std::cos(theta);
+
+            QVector3D norm(sinPhi * cosTheta, cosPhi, sinPhi * sinTheta);
+            QVector3D pos = norm * radius;
+
+            vertices.push_back({pos, norm.normalized()});
+        }
     }
-    glEnd();
+
+    for(int i = 0; i < stacks; ++i){
+        for(int j = 0; j < slices; ++j){
+            GLuint first = (i * (slices + 1)) + j;
+            GLuint second = first + slices + 1;
+
+            indices.push_back(first);
+            indices.push_back(second);
+            indices.push_back(first + 1);
+
+            indices.push_back(second);
+            indices.push_back(second + 1);
+            indices.push_back(first + 1);
+        }
+    }
+}
+
+void PhysicsEngine3D::setupSpringBuffers(){
+    springsVAO.create();
+    springsVAO.bind();
+
+    springsVBO.create();
+    springsVBO.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+    springsVBO.bind();
+
+    shaderProgram->enableAttributeArray(0);
+    shaderProgram->setAttributeBuffer(0, GL_FLOAT, offsetof(LineVertex, position), 3, sizeof(LineVertex));
+
+    shaderProgram->enableAttributeArray(2);
+    shaderProgram->setAttributeBuffer(2, GL_FLOAT, offsetof(LineVertex, color), 4, sizeof(LineVertex));
+
+    springsVAO.release();
+}
+
+void PhysicsEngine3D::setupGroundBuffers(){
+    std::vector<Vertex> groundVertices;
+    std::vector<LineVertex> gridVertices;
+    generateGroundGeometry(groundVertices, gridVertices);
+
+    groundVertexCount = static_cast<int>(groundVertices.size());
+    groundGridVertexCount = static_cast<int>(gridVertices.size());
+
+    groundVAO.create();
+    groundVAO.bind();
+
+    groundVBO.create();
+    groundVBO.bind();
+    groundVBO.allocate(groundVertices.data(), static_cast<int>(groundVertices.size() * sizeof(Vertex)));
+
+    shaderProgram->enableAttributeArray(0);
+    shaderProgram->setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, position), 3, sizeof(Vertex));
+
+    shaderProgram->enableAttributeArray(1);
+    shaderProgram->setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, normal), 3, sizeof(Vertex));
+
+    groundVAO.release();
+
+    groundGridVAO.create();
+    groundGridVAO.bind();
+
+    groundGridVBO.create();
+    groundGridVBO.bind();
+    groundGridVBO.allocate(gridVertices.data(), static_cast<int>(gridVertices.size() * sizeof(LineVertex)));
+
+    shaderProgram->enableAttributeArray(0);
+    shaderProgram->setAttributeBuffer(0, GL_FLOAT, offsetof(LineVertex, position), 3, sizeof(LineVertex));
+
+    shaderProgram->enableAttributeArray(2);
+    shaderProgram->setAttributeBuffer(2, GL_FLOAT, offsetof(LineVertex, color), 4, sizeof(LineVertex));
+
+    groundGridVAO.release();
+}
+
+void PhysicsEngine3D::generateGroundGeometry(std::vector<Vertex>& vertices, std::vector<LineVertex>& gridVertices){
+    float size = 25.0f;
+    QVector3D normal(0.0f, 1.0f, 0.0f);
+
+    vertices.push_back({QVector3D(-size, groundLevel, -size), normal});
+    vertices.push_back({QVector3D( size, groundLevel, -size), normal});
+    vertices.push_back({QVector3D( size, groundLevel,  size), normal});
+
+    vertices.push_back({QVector3D(-size, groundLevel, -size), normal});
+    vertices.push_back({QVector3D( size, groundLevel,  size), normal});
+    vertices.push_back({QVector3D(-size, groundLevel,  size), normal});
+
+    QVector4D gridColor(0.5f, 0.8f, 0.5f, 1.0f);
+    float gridY = groundLevel + 0.005f;
+
+    for(int i = -static_cast<int>(size); i <= static_cast<int>(size); i++){
+        gridVertices.push_back({QVector3D(i, gridY, -size), gridColor});
+        gridVertices.push_back({QVector3D(i, gridY, size), gridColor});
+
+        gridVertices.push_back({QVector3D(-size, gridY, i), gridColor});
+        gridVertices.push_back({QVector3D(size, gridY, i), gridColor});
+    }
 }
 
 void PhysicsEngine3D::createCubeGrid(int pointsPerSide, float spacing){
