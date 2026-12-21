@@ -526,8 +526,6 @@ void PhysicsEngine3D::mousePressEvent(QMouseEvent *event){
             mouseOffset = pointPos - worldPos;
             heldPosition = pointPos;
             points[selectedPoint].velocity = QVector3D(0, 0, 0);
-
-            qDebug() << "Selected point at:" << pointPos << "Mouse offset:" << mouseOffset;
         } else{
             isRotating = true;
         }
@@ -547,8 +545,6 @@ void PhysicsEngine3D::mouseMoveEvent(QMouseEvent *event){
         points[selectedPoint].velocity = QVector3D(0, 0, 0);
 
         update();
-
-        qDebug() << "Dragging to:" << points[selectedPoint].position;
     } else if(isRotating){
         float sensitivity = 0.5f;
 
@@ -617,12 +613,17 @@ QVector3D PhysicsEngine3D::screenToWorld(const QPoint& screenPos){
     QVector3D right = QVector3D::crossProduct(forward, cameraUp).normalized();
     QVector3D up = QVector3D::crossProduct(right, forward).normalized();
 
-    float scale = cameraDistance * 0.3f;
+    float depth = cameraDistance;
+    if(selectedPoint != -1){
+        depth = QVector3D::dotProduct(system.getPoints()[selectedPoint].position - cameraPos, forward);
+    }
 
-    float mouseX = (screenPos.x() - width() / 2.0f) * scale / (width() * 0.5f);
+    float scale = depth * 0.41421356f;
+
+    float mouseX = (screenPos.x() - width() / 2.0f) * scale / (height() * 0.5f);
     float mouseY = (height() / 2.0f - screenPos.y()) * scale / (height() * 0.5f);
 
-    QVector3D pointInFront = cameraPos + forward * cameraDistance * 0.8f;
+    QVector3D pointInFront = cameraPos + forward * depth;
 
     pointInFront += right * mouseX + up * mouseY;
 
