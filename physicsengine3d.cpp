@@ -586,7 +586,7 @@ void PhysicsEngine3D::mouseReleaseEvent(QMouseEvent *event){
 
 void PhysicsEngine3D::wheelEvent(QWheelEvent *event){
     cameraDistance *= (1.0f - event->angleDelta().y() * 0.001f);
-    cameraDistance = std::max(2.0f, std::min(100.0f, cameraDistance));
+    cameraDistance = std::max(2.0f, std::min(70.0f, cameraDistance));
     update();
 }
 
@@ -653,18 +653,26 @@ QVector3D PhysicsEngine3D::worldToScreen(const QVector3D& worldPos){
 }
 
 void PhysicsEngine3D::updateSimulation(float deltaTime){
-    if(selectedPoint != -1 && isDragging){
-        auto& points = system.getPoints();
-        points[selectedPoint].position = heldPosition;
-        points[selectedPoint].velocity = QVector3D(0, 0, 0);
+    const float subDeltaTime = deltaTime / currentSubsteps;
+
+    for(int step = 0; step < currentSubsteps; step++){
+        bool wasFixed = false;
+        if(selectedPoint != -1 && isDragging){
+            auto& points = system.getPoints();
+            wasFixed = points[selectedPoint].fixed;
+            points[selectedPoint].fixed = true;
+            points[selectedPoint].position = heldPosition;
+            points[selectedPoint].velocity = QVector3D(0, 0, 0);
+        }
+        system.update(subDeltaTime, currentIntegrationMethod);
+        if(selectedPoint != -1 && isDragging){
+            auto& points = system.getPoints();
+            points[selectedPoint].fixed = wasFixed;
+            points[selectedPoint].position = heldPosition;
+            points[selectedPoint].velocity = QVector3D(0, 0, 0);
+        }
+        handleCollisions();
     }
-    system.update(deltaTime);
-    if(selectedPoint != -1 && isDragging){
-        auto& points = system.getPoints();
-        points[selectedPoint].position = heldPosition;
-        points[selectedPoint].velocity = QVector3D(0, 0, 0);
-    }
-    handleCollisions();
     update();
 }
 
@@ -696,6 +704,14 @@ void PhysicsEngine3D::setPointMass(float mass){
 void PhysicsEngine3D::setPointsPerSide(int count){
     currentPointsPerSide = count;
     resetSystem();
+}
+
+void PhysicsEngine3D::setIntegrationMethod(IntegrationMethod method){
+    currentIntegrationMethod = method;
+}
+
+void PhysicsEngine3D::setSubsteps(int count){
+    currentSubsteps = std::max(1, count);
 }
 
 void PhysicsEngine3D::updateSpringParameters(){

@@ -11,6 +11,7 @@
 #include <QSpinBox>
 #include <QSignalBlocker>
 #include <cmath>
+#include <QComboBox>
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     physicsEngine(new PhysicsEngine3D(this)),
@@ -30,12 +31,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     QVBoxLayout *modeLayout = new QVBoxLayout(modeGroup);
 
     QPushButton *resetButton = new QPushButton("Reset System (R)", this);
-    QPushButton *cubeModeButton = new QPushButton("Cube Mode", this);
-    QPushButton *clothModeButton = new QPushButton("Cloth Mode", this);
 
     modeLayout->addWidget(resetButton);
-    modeLayout->addWidget(cubeModeButton);
-    modeLayout->addWidget(clothModeButton);
+    modeLayout->addLayout(createComboBoxRow("Mode:", modeComboBox, {"Cube", "Cloth"}, 0));
+    modeLayout->addLayout(createComboBoxRow("Method:", methodComboBox, {"Symplectic Euler", "RK4"}, 0));
 
     leftPanelLayout->addWidget(modeGroup);
     leftPanelLayout->addWidget(createSpringControls());
@@ -55,12 +54,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
 
     connect(resetButton, &QPushButton::clicked, physicsEngine, &PhysicsEngine3D::resetSystem);
 
-    connect(cubeModeButton, &QPushButton::clicked, this, [this](){
-        switchMode(false);
+    connect(modeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index){
+        switchMode(index == 1);
     });
 
-    connect(clothModeButton, &QPushButton::clicked, this, [this](){
-        switchMode(true);
+    connect(methodComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index){
+        physicsEngine->setIntegrationMethod(static_cast<IntegrationMethod>(index));
     });
 
     updateParameterValues();
@@ -128,6 +127,22 @@ QHBoxLayout* MainWindow::createDoubleSpinBoxRow(const QString& title, QSlider*& 
     return rowLayout;
 }
 
+QHBoxLayout* MainWindow::createComboBoxRow(const QString& title, QComboBox*& comboBox, const QStringList& items, int defaultIndex){
+    QHBoxLayout *rowLayout = new QHBoxLayout();
+    rowLayout->setSpacing(8);
+
+    QLabel *titleLabel = new QLabel(title, this);
+    titleLabel->setMinimumWidth(85);
+
+    comboBox = new QComboBox(this);
+    comboBox->addItems(items);
+    comboBox->setCurrentIndex(defaultIndex);
+
+    rowLayout->addWidget(titleLabel);
+    rowLayout->addWidget(comboBox, 1);
+    return rowLayout;
+}
+
 QGroupBox* MainWindow::createSpringControls(){
     QGroupBox *groupBox = new QGroupBox("Spring Parameters", this);
     QVBoxLayout *layout = new QVBoxLayout(groupBox);
@@ -140,6 +155,7 @@ QGroupBox* MainWindow::createSpringControls(){
     layout->addLayout(createDoubleSpinBoxRow("Time Step (dt):", timeStepSlider, timeStepSpinBox, 0.001, 0.033, 0.016, 0.001, 3));
     layout->addLayout(createDoubleSpinBoxRow("Point Mass (m):", pointMassSlider, pointMassSpinBox, 0.1, 10.0, 1.0, 0.1, 1));
     layout->addLayout(createIntSpinBoxRow("Points per side:", pointsSlider, pointsSpinBox, 4, 15, 4));
+    layout->addLayout(createIntSpinBoxRow("Substeps:", substepsSlider, substepsSpinBox, 1, 10, 1));
 
     connect(stiffnessSlider, &QSlider::valueChanged, this, &MainWindow::updateStiffnessFromSlider);
     connect(dampingSlider, &QSlider::valueChanged, this, &MainWindow::updateDampingFromSlider);
@@ -147,6 +163,7 @@ QGroupBox* MainWindow::createSpringControls(){
     connect(timeStepSlider, &QSlider::valueChanged, this, &MainWindow::updateTimeStepFromSlider);
     connect(pointMassSlider, &QSlider::valueChanged, this, &MainWindow::updatePointMassFromSlider);
     connect(pointsSlider, &QSlider::valueChanged, this, &MainWindow::updatePointsFromSlider);
+    connect(substepsSlider, &QSlider::valueChanged, this, &MainWindow::updateSubstepsFromSlider);
 
     connect(stiffnessSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &MainWindow::updateStiffnessFromSpinBox);
     connect(dampingSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &MainWindow::updateDampingFromSpinBox);
@@ -154,6 +171,7 @@ QGroupBox* MainWindow::createSpringControls(){
     connect(timeStepSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &MainWindow::updateTimeStepFromSpinBox);
     connect(pointMassSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &MainWindow::updatePointMassFromSpinBox);
     connect(pointsSpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, &MainWindow::updatePointsFromSpinBox);
+    connect(substepsSpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, &MainWindow::updateSubstepsFromSpinBox);
 
     return groupBox;
 }
@@ -198,6 +216,12 @@ void MainWindow::updatePointsFromSlider(int value){
     pointsSpinBox->setValue(value);
 }
 
+void MainWindow::updateSubstepsFromSlider(int value){
+    physicsEngine->setSubsteps(value);
+    QSignalBlocker blocker(substepsSpinBox);
+    substepsSpinBox->setValue(value);
+}
+
 void MainWindow::updateStiffnessFromSpinBox(double value){
     float stiffness = static_cast<float>(value);
     physicsEngine->setSpringStiffness(stiffness);
@@ -238,6 +262,12 @@ void MainWindow::updatePointsFromSpinBox(int value){
     pointsSlider->setValue(value);
 }
 
+void MainWindow::updateSubstepsFromSpinBox(int value){
+    physicsEngine->setSubsteps(value);
+    QSignalBlocker blocker(substepsSlider);
+    substepsSlider->setValue(value);
+}
+
 void MainWindow::updateParameterValues(){
     updateStiffnessFromSpinBox(stiffnessSpinBox->value());
     updateDampingFromSpinBox(dampingSpinBox->value());
@@ -245,4 +275,5 @@ void MainWindow::updateParameterValues(){
     updateTimeStepFromSpinBox(timeStepSpinBox->value());
     updatePointMassFromSpinBox(pointMassSpinBox->value());
     updatePointsFromSpinBox(pointsSpinBox->value());
+    updateSubstepsFromSpinBox(substepsSpinBox->value());
 }

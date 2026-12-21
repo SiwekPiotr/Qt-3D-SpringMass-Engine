@@ -49,6 +49,8 @@ public slots:
     void setSpringRestLength(float restLength);
     void setPointMass(float mass);
     void setPointsPerSide(int count);
+    void setIntegrationMethod(IntegrationMethod method);
+    void setSubsteps(int count);
 
 protected:
     void initializeGL() override;
@@ -96,6 +98,8 @@ private:
     float currentRestLength;
     float currentPointMass;
     int currentPointsPerSide;
+    IntegrationMethod currentIntegrationMethod = IntegrationMethod::SymplecticEuler;
+    int currentSubsteps = 1;
 
     void updateSpringParameters();
 
