@@ -529,6 +529,14 @@ void PhysicsEngine3D::mousePressEvent(QMouseEvent *event){
         } else{
             isRotating = true;
         }
+    } else if(event->button() == Qt::RightButton){
+        selectedPoint = findPointNearMouse(event->pos());
+        if(selectedPoint != -1){
+            auto& point = system.getPoints()[selectedPoint];
+            point.fixed = !point.fixed;
+            point.velocity = QVector3D(0, 0, 0);
+            update();
+        }
     }
 }
 
